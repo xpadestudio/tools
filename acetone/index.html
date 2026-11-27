@@ -78,7 +78,7 @@
   async function getMask(key){const resolvedKey=key==='1792x2400'?'1529x2048':key;if(maskCache[resolvedKey])return maskCache[resolvedKey];const img=new Image();img.src=maskSources[resolvedKey]||maskSources['1376x768'];await img.decode();maskCache[resolvedKey]=img;return img}
   const flowMaps={
     'diamond-1k':['maps/diamond-1k-slope.png','maps/diamond-1k-offset.png'],
-    'diamond-2k':['maps/diamond-2k-slope.png','maps/diamond-2k-offset.png'],
+    'diamond-2k':['maps/diamond-2k-slope.png?v=20261127-2','maps/diamond-2k-offset.png?v=20261127-2'],
     'ai-1k':['maps/ai-1k-slope.png','maps/ai-1k-offset.png'],
     'ai-2k':['maps/ai-2k-slope.png','maps/ai-2k-offset.png']
   },flowMapCache={};
