@@ -79,7 +79,8 @@
   const flowMaps={
     'diamond-1k':['maps/diamond-1k-slope.png','maps/diamond-1k-offset.png'],
     'diamond-2k':['maps/diamond-2k-slope.png','maps/diamond-2k-offset.png'],
-    'ai-1k':['maps/ai-1k-slope.png','maps/ai-1k-offset.png']
+    'ai-1k':['maps/ai-1k-slope.png','maps/ai-1k-offset.png'],
+    'ai-2k':['maps/ai-2k-slope.png','maps/ai-2k-offset.png']
   },flowMapCache={};
   async function getFlowMap(key){
     if(!flowMapCache[key])flowMapCache[key]=Promise.all(flowMaps[key].map(async src=>{const img=new Image();img.src=src;await img.decode();return img}));
@@ -92,17 +93,21 @@
       // its visible 48x35 mark sits inside a 64x51 ROI with a 24px edge gap.
       // This was verified at 1376x768, 1200x896, 1024x1024 and 768x1376.
       if(Math.min(w,h)<1100)return{x:w-88,y:h-75,w:64,h:51,key:'ai-1k'};
-      // Flow can replace the AI badge with a diamond during 2K download. Keep
-      // the known 2K AI fallback until an actual downloaded 2K AI sample exists.
-      return{x:w-66,y:h-56,w:48,h:40,key:'ai-1k'};
+      // Downloaded 2K AI badges use a separate pixel-sized placement and are
+      // not a scaled version of the 1K badge. The 64x51 ROI was calibrated
+      // from an actual 2048x1143 download.
+      return{x:w-68,y:h-62,w:64,h:51,key:'ai-2k'};
     }
     // Diamond placement is controlled by the short edge, independent of
     // orientation/aspect ratio. Its center is one sixth of the short edge in
     // from both bottom/right edges. 2K must be detected by the short edge (not
     // width), otherwise portrait 2K files accidentally use the 1K preset.
     const short=Math.min(w,h),is2k=short>=1100,baseShort=is2k?1143:768,baseSize=is2k?108:80;
-    const size=Math.round(short*baseSize/baseShort),cx=w-short/6,cy=h-short/6;
-    return{x:Math.floor(cx-size/2),y:Math.floor(cy-size/2),w:size,h:size,key:is2k?'diamond-2k':'diamond-1k'};
+    const scaledSize=short*baseSize/baseShort,size=Math.ceil(scaledSize),cx=w-short/6,cy=h-short/6;
+    // Non-integer 1K scaling needs one pixel of bottom/right alignment to
+    // avoid leaving the opposite bright/dark diamond edges behind.
+    const align=!is2k&&Math.abs(scaledSize-Math.round(scaledSize))>.01?1:0;
+    return{x:Math.floor(cx-size/2)+align,y:Math.floor(cy-size/2)+align,w:size,h:size,key:is2k?'diamond-2k':'diamond-1k'};
   }
   function diamondCandidates(w,h){
     return[flowRect('diamond',w,h)];
@@ -153,7 +158,7 @@
     const r=it.roi,ix=Math.round(r.x),iy=Math.round(r.y),iw=Math.round(r.w),ih=Math.round(r.h),data=x.getImageData(ix,iy,iw,ih),p=data.data;
     const type=(it.mode||'auto')==='auto'?it.markType:it.mode,mapRect=flowRect(type,it.w,it.h),[slopeImg,offsetImg]=await getFlowMap(mapRect.key);
     const mc=document.createElement('canvas');mc.width=iw;mc.height=ih;const mx=mc.getContext('2d',{willReadFrequently:true});mx.imageSmoothingEnabled=true;mx.drawImage(slopeImg,0,0,iw,ih);const slope=mx.getImageData(0,0,iw,ih).data;mx.clearRect(0,0,iw,ih);mx.drawImage(offsetImg,0,0,iw,ih);const offset=mx.getImageData(0,0,iw,ih).data,opaque=new Uint8Array(iw*ih);
-    const alphaGain=type==='diamond'&&mapRect.key==='diamond-2k'?1.08:1;
+    const alphaGain=1;
     for(let q=0;q<iw*ih;q++){let minSlope=1;for(let ch=0;ch<3;ch++){const baseSlope=slope[q*4+ch]/255,s=Math.max(.08,1-(1-baseSlope)*alphaGain),off=offset[q*4+ch]*alphaGain;minSlope=Math.min(minSlope,s);p[q*4+ch]=Math.max(0,Math.min(255,(p[q*4+ch]-off)/s))}if(type==='ai'&&minSlope<.56)opaque[q]=1}
     if(type==='ai')diffuseOpaque(p,iw,ih,opaque);
     x.putImageData(data,ix,iy);it.resultCanvas=c;
