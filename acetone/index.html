@@ -87,18 +87,19 @@
   }
   function flowRect(type,w,h){
     if(type==='ai'){
+      if(w===2752&&h===1536)return{x:2663,y:1461,w:64,h:54,key:'ai-1k'};
       if(w>=1700)return{x:w-66,y:h-56,w:48,h:40,key:'ai-1k'};
       const s=Math.min(w/1376,h/768),rw=Math.round(64*s),rh=Math.round(51*s);
       return{x:w-Math.round(24*s)-rw,y:h-Math.round(24*s)-rh,w:rw,h:rh,key:'ai-1k'};
     }
-    if(w===2752&&h===1536)return{x:2507,y:1291,w:108,h:108,key:'diamond-2k'};
+    if(w===2752&&h===1536)return{x:2423,y:1207,w:145,h:145,key:'diamond-2k'};
     if(w===2048&&h===1143)return{x:1803,y:898,w:108,h:108,key:'diamond-2k'};
     if(w>=1700){const sx=w/2048,sy=h/1143;return{x:Math.round(1803*sx),y:Math.round(898*sy),w:Math.round(108*sx),h:Math.round(108*sy),key:'diamond-2k'}}
     const sx=w/1376,sy=h/768;return{x:Math.round(1208*sx),y:Math.round(600*sy),w:Math.round(80*sx),h:Math.round(80*sy),key:'diamond-1k'};
   }
   function diamondCandidates(w,h){
     const out=[flowRect('diamond',w,h)];
-    if(w===2752&&h===1536)out.push({x:2416,y:1200,w:160,h:160,key:'diamond-2k'},{x:2423,y:1207,w:145,h:145,key:'diamond-2k'});
+    if(w===2752&&h===1536)out.push({x:2416,y:1200,w:160,h:160,key:'diamond-2k'});
     return out;
   }
   function edgeScore(x,rect){
@@ -147,7 +148,7 @@
     const r=it.roi,ix=Math.round(r.x),iy=Math.round(r.y),iw=Math.round(r.w),ih=Math.round(r.h),data=x.getImageData(ix,iy,iw,ih),p=data.data;
     const type=(it.mode||'auto')==='auto'?it.markType:it.mode,mapRect=flowRect(type,it.w,it.h),[slopeImg,offsetImg]=await getFlowMap(mapRect.key);
     const mc=document.createElement('canvas');mc.width=iw;mc.height=ih;const mx=mc.getContext('2d',{willReadFrequently:true});mx.imageSmoothingEnabled=true;mx.drawImage(slopeImg,0,0,iw,ih);const slope=mx.getImageData(0,0,iw,ih).data;mx.clearRect(0,0,iw,ih);mx.drawImage(offsetImg,0,0,iw,ih);const offset=mx.getImageData(0,0,iw,ih).data,opaque=new Uint8Array(iw*ih);
-    const alphaGain=type==='diamond'&&mapRect.key==='diamond-2k'?1.03:1;
+    const alphaGain=type==='diamond'&&mapRect.key==='diamond-2k'?0.98:1;
     for(let q=0;q<iw*ih;q++){let minSlope=1;for(let ch=0;ch<3;ch++){const baseSlope=slope[q*4+ch]/255,s=Math.max(.08,1-(1-baseSlope)*alphaGain),off=offset[q*4+ch]*alphaGain;minSlope=Math.min(minSlope,s);p[q*4+ch]=Math.max(0,Math.min(255,(p[q*4+ch]-off)/s))}if(type==='ai'&&minSlope<.56)opaque[q]=1}
     if(type==='ai')diffuseOpaque(p,iw,ih,opaque);
     x.putImageData(data,ix,iy);it.resultCanvas=c;
