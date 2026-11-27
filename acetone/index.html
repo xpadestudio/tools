@@ -62,7 +62,7 @@
     </aside>
   </main>
 </div>
-<div class="version-info">v1.1.0 · 2026-11-27 20:43 KST</div>
+<div class="version-info">v1.1.1 · 2026-11-27 21:18 KST</div>
 <input id="files" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
 <script>
 (() => {
@@ -161,13 +161,17 @@
     const type=(it.mode||'auto')==='auto'?it.markType:it.mode,mapRect=flowRect(type,it.w,it.h),[slopeImg,offsetImg]=await getFlowMap(mapRect.key);
     const mc=document.createElement('canvas');mc.width=iw;mc.height=ih;const mx=mc.getContext('2d',{willReadFrequently:true});mx.imageSmoothingEnabled=true;mx.drawImage(slopeImg,0,0,iw,ih);const slope=mx.getImageData(0,0,iw,ih).data;mx.clearRect(0,0,iw,ih);mx.drawImage(offsetImg,0,0,iw,ih);const offset=mx.getImageData(0,0,iw,ih).data,opaque=new Uint8Array(iw*ih);
     const alphaGain=1;
-    for(let q=0;q<iw*ih;q++){let minSlope=1;for(let ch=0;ch<3;ch++){const baseSlope=slope[q*4+ch]/255,s=Math.max(.08,1-(1-baseSlope)*alphaGain),off=offset[q*4+ch]*alphaGain;minSlope=Math.min(minSlope,s);p[q*4+ch]=Math.max(0,Math.min(255,(p[q*4+ch]-off)/s))}if(type==='ai'&&minSlope<.56)opaque[q]=1}
-    if(type==='ai')diffuseOpaque(p,iw,ih,opaque);
+    for(let q=0;q<iw*ih;q++){let minSlope=1,maxOffset=0;for(let ch=0;ch<3;ch++){const baseSlope=slope[q*4+ch]/255,s=Math.max(.08,1-(1-baseSlope)*alphaGain),off=offset[q*4+ch]*alphaGain;minSlope=Math.min(minSlope,s);maxOffset=Math.max(maxOffset,off);p[q*4+ch]=Math.max(0,Math.min(255,(p[q*4+ch]-off)/s))}if(minSlope<.995||maxOffset>1)opaque[q]=1}
+    // The affine pass removes most of the translucent mark, but generator-side
+    // antialiasing varies between images and can leave a dark/bright outline.
+    // Fill the complete calibrated mark footprint from its surrounding pixels;
+    // this is stable for both flat backgrounds and ordinary photographic detail.
+    diffuseOpaque(p,iw,ih,opaque,Math.max(iw,ih));
     x.putImageData(data,ix,iy);it.resultCanvas=c;
     const fmt=$('#format').value==='same'?(extMime[it.file.name.split('.').pop().toLowerCase()]||it.file.type||'image/png'):$('#format').value;
     it.outMime=fmt;it.result=await new Promise(res=>c.toBlob(res,fmt,.96));it.status='done';
   }
-  function diffuseOpaque(data,w,h,mask){for(let pass=0;pass<18;pass++){const prev=new Uint8ClampedArray(data),next=mask.slice();for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const q=y*w+x;if(!mask[q])continue;const ns=[q-1,q+1,q-w,q+w,q-w-1,q-w+1,q+w-1,q+w+1].filter(n=>!mask[n]);if(!ns.length)continue;for(let ch=0;ch<3;ch++)data[q*4+ch]=ns.reduce((v,n)=>v+prev[n*4+ch],0)/ns.length;data[q*4+3]=255;next[q]=0}mask.set(next)}}
+  function diffuseOpaque(data,w,h,mask,maxPass=18){for(let pass=0;pass<maxPass&&mask.some(Boolean);pass++){const prev=new Uint8ClampedArray(data),next=mask.slice();for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const q=y*w+x;if(!mask[q])continue;const ns=[q-1,q+1,q-w,q+w,q-w-1,q-w+1,q+w-1,q+w+1].filter(n=>!mask[n]);if(!ns.length)continue;for(let ch=0;ch<3;ch++)data[q*4+ch]=ns.reduce((v,n)=>v+prev[n*4+ch],0)/ns.length;data[q*4+3]=255;next[q]=0}mask.set(next)}}
   function inpaintDark(p,md,w,h){
     let mask=new Uint8Array(w*h);for(let i=0;i<w*h;i++)if(md[i*4]>1)mask[i]=1;
     for(let pass=0;pass<2;pass++){const next=mask.slice();for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=y*w+x;if(mask[i]||mask[i-1]||mask[i+1]||mask[i-w]||mask[i+w])next[i]=1}mask=next}
