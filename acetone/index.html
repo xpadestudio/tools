@@ -91,15 +91,26 @@
       const s=Math.min(w/1376,h/768),rw=Math.round(64*s),rh=Math.round(51*s);
       return{x:w-Math.round(24*s)-rw,y:h-Math.round(24*s)-rh,w:rw,h:rh,key:'ai-1k'};
     }
+    if(w===2752&&h===1536)return{x:2507,y:1291,w:108,h:108,key:'diamond-2k'};
+    if(w===2048&&h===1143)return{x:1803,y:898,w:108,h:108,key:'diamond-2k'};
     if(w>=1700){const sx=w/2048,sy=h/1143;return{x:Math.round(1803*sx),y:Math.round(898*sy),w:Math.round(108*sx),h:Math.round(108*sy),key:'diamond-2k'}}
     const sx=w/1376,sy=h/768;return{x:Math.round(1208*sx),y:Math.round(600*sy),w:Math.round(80*sx),h:Math.round(80*sy),key:'diamond-1k'};
+  }
+  function diamondCandidates(w,h){
+    const out=[flowRect('diamond',w,h)];
+    if(w===2752&&h===1536)out.push({x:2416,y:1200,w:160,h:160,key:'diamond-2k'},{x:2423,y:1207,w:145,h:145,key:'diamond-2k'});
+    return out;
   }
   function edgeScore(x,rect){
     const sx=Math.max(1,rect.x),sy=Math.max(1,rect.y),w=Math.min(rect.w,x.canvas.width-sx-1),h=Math.min(rect.h,x.canvas.height-sy-1);
     if(w<3||h<3)return 0;const d=x.getImageData(sx-1,sy-1,w+2,h+2).data,stride=w+2,lum=i=>d[i]*.299+d[i+1]*.587+d[i+2]*.114;let sum=0,n=0;
     for(let yy=1;yy<=h;yy+=2)for(let xx=1;xx<=w;xx+=2){const i=(yy*stride+xx)*4;sum+=Math.abs(lum(i+4)-lum(i-4))+Math.abs(lum(i+stride*4)-lum(i-stride*4));n++}return n?sum/n:0;
   }
-  function detectFlowType(img,w,h){const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(img,0,0);return edgeScore(x,flowRect('ai',w,h))>edgeScore(x,flowRect('diamond',w,h))*1.08?'ai':'diamond'}
+  function detectFlow(img,w,h){
+    const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(img,0,0);
+    const diamonds=diamondCandidates(w,h),diamond=diamonds.reduce((best,r)=>{const score=edgeScore(x,r);return!best||score>best.score?{r,score}:best},null),ai=flowRect('ai',w,h),aiScore=edgeScore(x,ai);
+    return aiScore>diamond.score*1.08?{type:'ai',rect:ai}:{type:'diamond',rect:diamond.r};
+  }
   let items=[], selected=null, dragging=null, running=false;
   const extMime={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp'};
   function nearestProfile(w,h){
@@ -110,8 +121,9 @@
     return {cx:w-(best.pw-best.p.cx)*sx,cy:h-(best.ph-best.p.cy)*sy,size:best.p.size*scale,key:best.key,name:`${best.key.replace('x','×')} 비례 적용`};
   }
   async function addFiles(files){
-    for(const file of files){if(!/^image\/(jpeg|png|webp)$/.test(file.type))continue;const url=URL.createObjectURL(file),img=new Image();img.src=url;await img.decode();const type=detectFlowType(img,img.naturalWidth,img.naturalHeight),r=flowRect(type,img.naturalWidth,img.naturalHeight);items.push({id:crypto.randomUUID(),file,url,img,w:img.naturalWidth,h:img.naturalHeight,status:'ready',roi:{x:r.x,y:r.y,w:r.w,h:r.h},mode:'auto',markType:type,mapKey:r.key,profile:`Flow ${type==='ai'?'AI 라벨':'다이아'} · 자동 판별`,profileKey:null,result:null});}
-    if(!selected&&items.length)select(items[0]);renderQueue();updateCount();
+    let lastAdded=null;
+    for(const file of files){if(!/^image\/(jpeg|png|webp)$/.test(file.type))continue;const url=URL.createObjectURL(file),img=new Image();img.src=url;await img.decode();const detected=detectFlow(img,img.naturalWidth,img.naturalHeight),type=detected.type,r=detected.rect;lastAdded={id:crypto.randomUUID(),file,url,img,w:img.naturalWidth,h:img.naturalHeight,status:'ready',roi:{x:r.x,y:r.y,w:r.w,h:r.h},mode:'auto',markType:type,mapKey:r.key,profile:`Flow ${type==='ai'?'AI 라벨':'다이아'} · 자동 판별`,profileKey:null,result:null};items.push(lastAdded);}
+    if(lastAdded){select(lastAdded);updateCount()}else{renderQueue();updateCount()}
   }
   function select(item){selected=item;$('#markType').value=item.mode||'auto';$('#empty').style.display='none';$('#viewer').classList.add('active');drawPreview();syncControls();renderQueue();}
   function fitPreview(){
