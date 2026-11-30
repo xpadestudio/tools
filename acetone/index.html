@@ -62,7 +62,7 @@
     </aside>
   </main>
 </div>
-<div class="version-info">v1.1.3 · 2026-11-30 13:32 KST</div>
+<div class="version-info">v1.1.4 · 2026-11-30 20:33 KST</div>
 <input id="files" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
 <script>
 (() => {
@@ -142,8 +142,42 @@
     }
     return best;
   }
+  function detect2K(ctx,w,h){
+    const side=Math.min(450,w,h),ox=w-side,oy=h-side,d=ctx.getImageData(ox,oy,side,side).data;
+    const L=(x,y)=>{x=Math.round(x)-ox;y=Math.round(y)-oy;if(x<0||y<0||x>=side||y>=side)return NaN;const i=4*(y*side+x);return .299*d[i]+.587*d[i+1]+.114*d[i+2]};
+    const candidates=[];
+    function scan(type,cx,cy,radii,range,step){
+      let best=null;
+      for(let dx=-range;dx<=range;dx+=step)for(let dy=-range;dy<=range;dy+=step)for(const r of radii){
+        const x=cx+dx,y=cy+dy,groups=[];
+        for(const sx of [-1,1])for(const sy of [-1,1]){
+          const g=[];
+          for(const t of [.15,.28,.40,.50,.60,.72,.85]){
+            let a,b,nx,ny;
+            if(type==='diamond'){a=r*t**1.48;b=r*(1-t)**1.48;nx=1-t;ny=t}
+            else{const ang=t*Math.PI/2;a=r*.27+r*.73*Math.cos(ang);b=r*.73*Math.sin(ang);nx=Math.cos(ang);ny=Math.sin(ang)}
+            const k=Math.max(2,r*.09)/Math.hypot(nx,ny);
+            g.push(L(x+sx*(a-k*nx),y+sy*(b-k*ny))-L(x+sx*(a+k*nx),y+sy*(b+k*ny)));
+          }
+          g.sort((a,b)=>a-b);groups.push(g[3]);
+        }
+        const score=Math.min(...groups);
+        if(score>=8&&(!best||score>best.score))best={type,x,y,r,score};
+      }
+      if(best)candidates.push(best);
+    }
+    const short=Math.min(w,h),large=short/6;
+    scan('diamond',w-large,h-large,[.032,.034,.036].map(k=>short*k),4,2);
+    scan('diamond',w-100,h-100,[18,19,20,21,22,23,24],6,1);
+    scan('ai',w-45,h-40,[17,19,21,23,25],14,2);
+    candidates.sort((a,b)=>b.score-a.score);
+    const m=candidates[0];if(!m||(candidates[1]&&m.score<candidates[1].score*1.25))return {type:'diamond',rect:flowRect('diamond',w,h),review:true};
+    const wide=m.type==='diamond'?2*Math.ceil(m.r/.72):2*Math.ceil(m.r+6),high=m.type==='diamond'?wide:2*Math.ceil(m.r*.73+6);
+    return {type:m.type,rect:{x:Math.round(m.x-wide/2),y:Math.round(m.y-high/2),w:wide,h:high,key:m.type+'-2k'},shape:m};
+  }
   function detectFlow(img,w,h){
     const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(img,0,0);
+    if(Math.min(w,h)>=1100)return detect2K(x,w,h);
     const diamonds=diamondCandidates(w,h),diamond=diamonds.reduce((best,r)=>{const score=edgeScore(x,r);return!best||score>best.score?{r,score}:best},null),ai=flowRect('ai',w,h),aiScore=edgeScore(x,ai);
     if(diamond.r.key==='diamond-2k'&&aiScore>diamond.score*1.08&&diamondOutlineScore(x,diamond.r)>=8)return{type:'diamond',rect:diamond.r};
     return aiScore>diamond.score*1.08?{type:'ai',rect:ai}:{type:'diamond',rect:diamond.r};
@@ -159,7 +193,7 @@
   }
   async function addFiles(files){
     let lastAdded=null;
-    for(const file of files){if(!/^image\/(jpeg|png|webp)$/.test(file.type))continue;const url=URL.createObjectURL(file),img=new Image();img.src=url;await img.decode();const detected=detectFlow(img,img.naturalWidth,img.naturalHeight),type=detected.type,r=detected.rect;lastAdded={id:crypto.randomUUID(),file,url,img,w:img.naturalWidth,h:img.naturalHeight,status:'ready',roi:{x:r.x,y:r.y,w:r.w,h:r.h},mode:'auto',markType:type,mapKey:r.key,profile:`Flow ${type==='ai'?'AI 라벨':'다이아'} · 자동 판별`,profileKey:null,result:null};items.push(lastAdded);}
+    for(const file of files){if(!/^image\/(jpeg|png|webp)$/.test(file.type))continue;const url=URL.createObjectURL(file),img=new Image();img.src=url;await img.decode();const detected=detectFlow(img,img.naturalWidth,img.naturalHeight),type=detected.type,r=detected.rect;lastAdded={id:crypto.randomUUID(),file,url,img,w:img.naturalWidth,h:img.naturalHeight,status:'ready',roi:{x:r.x,y:r.y,w:r.w,h:r.h},autoDetection:detected,mode:'auto',markType:type,mapKey:r.key,profile:detected.review?'위치 확인 필요 · 자동 처리 보류':`Flow ${type==='ai'?'AI 라벨':'다이아'} · 자동 판별`,profileKey:null,result:null};items.push(lastAdded);}
     if(lastAdded){select(lastAdded);updateCount()}else{renderQueue();updateCount()}
   }
   function select(item){selected=item;$('#markType').value=item.mode||'auto';$('#empty').style.display='none';$('#viewer').classList.add('active');drawPreview();syncControls();renderQueue();}
@@ -182,15 +216,31 @@
   async function processItem(it){
     const c=document.createElement('canvas');c.width=it.w;c.height=it.h;const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(it.img,0,0);
     const r=it.roi,ix=Math.round(r.x),iy=Math.round(r.y),iw=Math.round(r.w),ih=Math.round(r.h),data=x.getImageData(ix,iy,iw,ih),p=data.data;
-    const type=(it.mode||'auto')==='auto'?it.markType:it.mode,mapRect=flowRect(type,it.w,it.h),[slopeImg,offsetImg]=await getFlowMap(mapRect.key);
-    const mc=document.createElement('canvas');mc.width=iw;mc.height=ih;const mx=mc.getContext('2d',{willReadFrequently:true});mx.imageSmoothingEnabled=true;mx.drawImage(slopeImg,0,0,iw,ih);const slope=mx.getImageData(0,0,iw,ih).data;mx.clearRect(0,0,iw,ih);mx.drawImage(offsetImg,0,0,iw,ih);const offset=mx.getImageData(0,0,iw,ih).data,opaque=new Uint8Array(iw*ih);
+    const type=(it.mode||'auto')==='auto'?it.markType:it.mode,mapRect=flowRect(type,it.w,it.h),shape=it.mode==='auto'?it.autoDetection.shape:null,opaque=new Uint8Array(iw*ih);if(!shape){const [slopeImg,offsetImg]=await getFlowMap(mapRect.key);
+    const mc=document.createElement('canvas');mc.width=iw;mc.height=ih;const mx=mc.getContext('2d',{willReadFrequently:true});mx.imageSmoothingEnabled=true;mx.drawImage(slopeImg,0,0,iw,ih);const slope=mx.getImageData(0,0,iw,ih).data;mx.clearRect(0,0,iw,ih);mx.drawImage(offsetImg,0,0,iw,ih);const offset=mx.getImageData(0,0,iw,ih).data;
     const alphaGain=1;
     for(let q=0;q<iw*ih;q++){let minSlope=1,maxOffset=0;for(let ch=0;ch<3;ch++){const baseSlope=slope[q*4+ch]/255,s=Math.max(.08,1-(1-baseSlope)*alphaGain),off=offset[q*4+ch]*alphaGain;minSlope=Math.min(minSlope,s);maxOffset=Math.max(maxOffset,off);p[q*4+ch]=Math.max(0,Math.min(255,(p[q*4+ch]-off)/s))}const px=q%iw,py=Math.floor(q/iw);opaque[q]=type==='ai'?(px>1&&py>1&&px<iw-2&&py<ih-2):(minSlope<.995||maxOffset>1)}
     // The affine pass removes most of the translucent mark, but generator-side
     // antialiasing varies between images and can leave a dark/bright outline.
     // Fill the complete calibrated mark footprint from its surrounding pixels;
     // this is stable for both flat backgrounds and ordinary photographic detail.
-    diffuseOpaque(p,iw,ih,opaque,Math.max(iw,ih));
+    }
+    if(shape){
+      // Preserve all pixels outside the measured silhouette. A smooth boundary
+      // interpolation avoids the seams of an eight-neighbour expanding fill.
+
+      for(let y=1;y<ih-1;y++)for(let x=1;x<iw-1;x++){
+        const a=Math.abs(x-(iw-1)/2),b=Math.abs(y-(ih-1)/2),r=shape.r;
+        opaque[y*iw+x]=type==='diamond'?(Math.max(0,a-1.5)/r)**(1/1.48)+(Math.max(0,b-1.5)/r)**(1/1.48)<=1:Math.hypot(Math.max(0,a-r*.27),b)<=r*.73+1.5;
+      }
+      const keep=opaque.slice();diffuseOpaque(p,iw,ih,opaque,Math.max(iw,ih));
+      const f=Float32Array.from(p);
+      for(let pass=0;pass<100;pass++){let delta=0;
+        for(let i=iw;i<keep.length-iw;i++)if(keep[i])for(let k=0;k<3;k++){const j=4*i+k,v=(f[j-4]+f[j+4]+f[j-4*iw]+f[j+4*iw])*.25;delta=Math.max(delta,Math.abs(v-f[j]));f[j]=v}
+        if(delta<.05)break;
+      }
+      p.set(f);
+    }else diffuseOpaque(p,iw,ih,opaque,Math.max(iw,ih));
     x.putImageData(data,ix,iy);it.resultCanvas=c;
     const fmt=$('#format').value==='same'?(extMime[it.file.name.split('.').pop().toLowerCase()]||it.file.type||'image/png'):$('#format').value;
     it.outMime=fmt;it.result=await new Promise(res=>c.toBlob(res,fmt,.96));it.status='done';
@@ -205,7 +255,7 @@
     for(let pass=0;pass<140;pass++)for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=y*w+x;if(!mask[i])continue;for(let c=0;c<3;c++)work[i*3+c]=(work[(i-1)*3+c]+work[(i+1)*3+c]+work[(i-w)*3+c]+work[(i+w)*3+c])*.25}
     for(let i=0;i<w*h;i++)if(mask[i]){p[i*4]=work[i*3];p[i*4+1]=work[i*3+1];p[i*4+2]=work[i*3+2]}
   }
-  async function runAll(){if(running||!items.length)return;running=true;$('#run').disabled=true;let n=0;for(const it of items){it.status='working';renderQueue();$('#progressText').textContent=`처리 중 ${n+1}/${items.length}`;try{await processItem(it)}catch(e){console.error(e);it.status='error'}n++;$('#bar').style.width=`${n/items.length*100}%`;renderQueue();updateCount();if(it===selected)drawPreview();await new Promise(r=>setTimeout(r,20));}running=false;$('#run').disabled=false;$('#progressText').textContent='처리 완료';}
+  async function runAll(){if(running||!items.length)return;running=true;$('#run').disabled=true;let n=0;for(const it of items){if(it.mode==='auto'&&it.autoDetection.review){it.status='review';n++;continue}it.status='working';renderQueue();$('#progressText').textContent=`처리 중 ${n+1}/${items.length}`;try{await processItem(it)}catch(e){console.error(e);it.status='error'}n++;$('#bar').style.width=`${n/items.length*100}%`;renderQueue();updateCount();if(it===selected)drawPreview();await new Promise(r=>setTimeout(r,20));}running=false;$('#run').disabled=false;$('#progressText').textContent=items.some(it=>it.status==='review')?'처리 종료 · 위치 확인 필요 항목은 건너뜀':'처리 완료';}
   function outName(it){const base=it.file.name.replace(/\.[^.]+$/,''),ext=it.outMime==='image/png'?'png':it.outMime==='image/webp'?'webp':'jpg';return `${base}_acetone.${ext}`}
   function saveBlob(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
   function saveOne(it){saveBlob(it.result,outName(it));if($('#autoRemove').checked)setTimeout(()=>removeItem(it),350)}
@@ -216,8 +266,8 @@
   const dz=$('#dropZone');['dragenter','dragover'].forEach(t=>dz.addEventListener(t,e=>{e.preventDefault();$('#empty').classList.add('drag')}));['dragleave','drop'].forEach(t=>dz.addEventListener(t,e=>{e.preventDefault();$('#empty').classList.remove('drag')}));dz.addEventListener('drop',e=>addFiles(e.dataTransfer.files));
   $('#clear').onclick=clearAll;$('#run').onclick=runAll;$('#downloadAll').onclick=downloadAll;
   ['#rx','#ry','#rw','#rh'].forEach(id=>$(id).oninput=readControls);
-  $('#markType').onchange=()=>{if(!selected)return;selected.mode=$('#markType').value;const type=selected.mode==='auto'?selected.markType:selected.mode,r=flowRect(type,selected.w,selected.h);selected.roi={x:r.x,y:r.y,w:r.w,h:r.h};selected.mapKey=r.key;selected.profile=`Flow ${type==='ai'?'AI 라벨':'다이아'} · ${selected.mode==='auto'?'자동 판별':'수동 선택'}`;selected.result=null;selected.resultCanvas=null;selected.status='ready';syncControls();positionRoi();renderQueue();updateCount();$('#profileText').textContent=selected.profile};
-  $('#applySame').onclick=()=>{if(!selected)return;for(const it of items)if(it.w===selected.w&&it.h===selected.h&&it!==selected){it.roi={...selected.roi};it.mode=selected.mode;it.markType=selected.markType;it.mapKey=selected.mapKey;it.profile=selected.profile;it.result=null;it.resultCanvas=null;it.status='ready'}renderQueue();updateCount();$('#progressText').textContent='동일 규격에 설정 적용됨'};
+  $('#markType').onchange=()=>{if(!selected)return;selected.mode=$('#markType').value;const type=selected.mode==='auto'?selected.markType:selected.mode,r=selected.mode==='auto'?selected.autoDetection.rect:flowRect(type,selected.w,selected.h);selected.roi={x:r.x,y:r.y,w:r.w,h:r.h};selected.mapKey=r.key;selected.profile=selected.mode==='auto'&&selected.autoDetection.review?'위치 확인 필요 · 자동 처리 보류':`Flow ${type==='ai'?'AI 라벨':'다이아'} · ${selected.mode==='auto'?'자동 판별':'수동 선택'}`;selected.result=null;selected.resultCanvas=null;selected.status='ready';syncControls();positionRoi();renderQueue();updateCount();$('#profileText').textContent=selected.profile};
+  $('#applySame').onclick=()=>{if(!selected)return;for(const it of items)if(it.w===selected.w&&it.h===selected.h&&it!==selected){if(selected.mode==='auto')continue;it.roi={...selected.roi};it.mode=selected.mode;it.markType=selected.markType;it.mapKey=selected.mapKey;it.profile=selected.profile;it.result=null;it.resultCanvas=null;it.status='ready'}renderQueue();updateCount();$('#progressText').textContent='동일 규격에 설정 적용됨'};
   $('#roi').addEventListener('pointerdown',e=>{if(!selected)return;e.preventDefault();const resize=e.target.classList.contains('handle'),pr=preview.getBoundingClientRect();dragging={resize,startX:e.clientX,startY:e.clientY,roi:{...selected.roi},sx:selected.w/pr.width,sy:selected.h/pr.height};e.currentTarget.setPointerCapture(e.pointerId)});
   $('#roi').addEventListener('pointermove',e=>{if(!dragging)return;const dx=(e.clientX-dragging.startX)*dragging.sx,dy=(e.clientY-dragging.startY)*dragging.sy;if(dragging.resize){selected.roi.w=Math.max(24,dragging.roi.w+dx);selected.roi.h=Math.max(24,dragging.roi.h+dy)}else{selected.roi.x=dragging.roi.x+dx;selected.roi.y=dragging.roi.y+dy}clampRoi();syncControls();positionRoi()});
   $('#roi').addEventListener('pointerup',()=>dragging=null);window.addEventListener('resize',()=>{fitPreview();positionRoi()});
